@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.apk
+*.so
+*.pcap*
+.env
+secrets.yaml
+*.jpg
+*.zip
+.storage/
