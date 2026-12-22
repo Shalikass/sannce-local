@@ -1,0 +1,45 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Camera and motion zone",
+        "description": "Use percentages measured from the left and top of the image. Preview the rectangle before arming. Changing settings disarms the alarm.",
+        "data": {
+          "camera": "ONVIF camera",
+          "left": "Left edge (%)",
+          "top": "Top edge (%)",
+          "right": "Right edge (%)",
+          "bottom": "Bottom edge (%)",
+          "percent": "Minimum changed area within zone (%)",
+          "seconds": "Seconds between samples (1\u201330)"
+        }
+      }
+    },
+    "error": {
+      "zone": "Left must be less than right, and top less than bottom."
+    },
+    "abort": {
+      "single_instance_allowed": "One camera is supported."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Camera and motion zone",
+        "description": "Use percentages measured from the left and top of the image. Preview the rectangle before arming. Changing settings disarms the alarm.",
+        "data": {
+          "camera": "ONVIF camera",
+          "left": "Left edge (%)",
+          "top": "Top edge (%)",
+          "right": "Right edge (%)",
+          "bottom": "Bottom edge (%)",
+          "percent": "Minimum changed area within zone (%)",
+          "seconds": "Seconds between samples (1\u201330)"
+        }
+      }
+    },
+    "error": {
+      "zone": "Left must be less than right, and top less than bottom."
+    }
+  }
+}

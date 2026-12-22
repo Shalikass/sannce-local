@@ -1,0 +1,112 @@
+cards:
+- type: picture-entity
+  entity: camera.ip_camera_mediaprofile_000
+  camera_view: live
+  show_name: false
+  show_state: false
+- type: horizontal-stack
+  cards:
+  - type: button
+    icon: mdi:camera
+    show_name: true
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_take_photo
+    name: Photo
+  - type: button
+    icon: mdi:chevron-up
+    show_name: false
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_up
+    hold_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_fast_up
+  - type: button
+    icon: mdi:crop
+    show_name: true
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_preview_zone
+    name: Preview zone
+- type: horizontal-stack
+  cards:
+  - type: button
+    icon: mdi:chevron-left
+    show_name: false
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_left
+    hold_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_fast_left
+  - type: button
+    icon: mdi:stop-circle-outline
+    show_name: false
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_stop
+  - type: button
+    icon: mdi:chevron-right
+    show_name: false
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_right
+    hold_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_fast_right
+- type: horizontal-stack
+  cards:
+  - type: button
+    name: Arm zone
+    entity: switch.sannce_zone_alarm
+    icon: mdi:shield-home-outline
+    show_state: true
+    icon_height: 30px
+    tap_action:
+      action: toggle
+  - type: button
+    icon: mdi:chevron-down
+    show_name: false
+    icon_height: 30px
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_down
+    hold_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.sannce_fast_down
+  - type: button
+    name: Motion
+    entity: binary_sensor.sannce_zone_motion
+    show_state: true
+    icon_height: 30px
+    tap_action:
+      action: more-info

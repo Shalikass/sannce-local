@@ -1,0 +1,19 @@
+{
+  "domain": "sannce_local",
+  "name": "Sannce Local",
+  "codeowners": [
+    "@Shalikass"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "camera",
+    "onvif"
+  ],
+  "documentation": "https://github.com/Shalikass/sannce-local#readme",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.2.0",
+  "issue_tracker": "https://github.com/Shalikass/sannce-local/issues"
+}

@@ -1,0 +1,30 @@
+alias: Sannce zone alerts
+description: Local Home Assistant notifications for motion, camera movement and failed frame retrieval.
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.sannce_zone_motion
+    from: "off"
+    to: "on"
+    id: motion
+  - trigger: state
+    entity_id: binary_sensor.sannce_zone_motion
+    to: unavailable
+    for: "00:00:15"
+    id: unavailable
+  - trigger: state
+    entity_id: switch.sannce_zone_alarm
+    from: "on"
+    to: "off"
+    id: disarmed
+actions:
+  - variables:
+      messages:
+        motion: Movement detected in the selected area.
+        unavailable: Camera images are unavailable. Check the camera before relying on alerts.
+        disarmed: Monitoring is off. Check the view before rearming.
+  - action: persistent_notification.create
+    data:
+      notification_id: "sannce_{{ trigger.id }}"
+      title: Sannce camera
+      message: "{{ messages[trigger.id] }} ({{ now().strftime('%H:%M:%S') }})"
+mode: queued
