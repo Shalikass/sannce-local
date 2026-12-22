@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 for mod, fields in {
-    "":{}, "components":{}, "components.camera":{"async_get_image":None},
+    "":{}, "components":{}, "components.camera":{"get_camera_from_entity_id":Mock(return_value=None)},
     "const":{"Platform":Mock(),"EVENT_CALL_SERVICE":"call_service"},
     "exceptions":{"HomeAssistantError":RuntimeError},"helpers":{"entity_registry":Mock()},
     "helpers.entity":{"Entity":object},"core":{"callback":lambda f:f},
@@ -75,6 +75,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(m.failed)
         self.raw=jpeg()
         await m.poll(None)
+        self.assertTrue(m.failed)
+        m.retry_after=0
+        await m.poll(None)
         self.assertFalse(m.failed)
         self.assertFalse(m.motion)
 
@@ -121,10 +124,68 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 data=args.args[2]
                 axis="tilt" if direction in ("up","down") else "pan"
                 self.assertEqual(data[axis],direction.upper())
-                self.assertEqual(data["distance"], 1.0 if fast else 0.3)
-                self.assertGreater(data["continuous_duration"],0)
+                self.assertEqual(data["distance"], 0.65 if fast else 0.3)
+                self.assertEqual(data["continuous_duration"],0.35)
         await self.m.move("stop", False)
         self.assertEqual(service.await_args.args[2], {"move_mode":"Stop"})
+
+    async def test_real_image_path_uses_fresh_keyframe(self):
+        stream=Mock(async_get_image=AsyncMock(return_value=self.raw))
+        camera=Mock(async_create_stream=AsyncMock(return_value=stream))
+        with unittest.mock.patch.object(lib,"get_camera_from_entity_id",return_value=camera):
+            del self.m.image
+            await self.m.save(False)
+            stream.async_get_image.assert_awaited_once_with(wait_for_next_keyframe=True)
+            stream.async_get_image.return_value=None
+            with self.assertRaisesRegex(RuntimeError, "No fresh video frame"):
+                await self.m.save(False)
+            stream.async_get_image.side_effect=TimeoutError()
+            with self.assertRaisesRegex(RuntimeError, "TimeoutError"):
+                await self.m.save(False)
+
+    async def test_storage_error(self):
+        self.hass.config.media_dirs["local"]=self.temp.name+"/missing"
+        with self.assertRaisesRegex(RuntimeError,"Frame received"):
+            await self.m.save(False)
+
+    async def test_explicit_stop(self):
+        stop=AsyncMock()
+        camera=Mock()
+        camera.profile.token="test"
+        camera.device.device.create_ptz_service=AsyncMock(return_value=Mock(Stop=stop))
+        with unittest.mock.patch.object(lib,"get_camera_from_entity_id",return_value=camera):
+            await self.m.move("stop", False)
+            stop.assert_awaited_once_with({"ProfileToken":"test","PanTilt":True,"Zoom":False})
+            stop.side_effect=TimeoutError()
+            with self.assertRaisesRegex(RuntimeError,"stop timed out"):
+                await self.m.move("stop", False)
+            self.hass.services.async_call.assert_not_called()
+
+    async def test_stalled_move_stops_once(self):
+        requests=[]
+        async def service(domain, action, data, **kwargs):
+            requests.append(data["move_mode"])
+            if data["move_mode"]=="ContinuousMove":
+                await asyncio.sleep(10)
+        self.hass.services.async_call=service
+        with self.assertRaisesRegex(RuntimeError, "separate Stop"):
+            await asyncio.wait_for(self.m.move("up", True), 2)
+        self.assertEqual(requests,["ContinuousMove","Stop"])
+
+    async def test_stop_bypasses_lock(self):
+        self.hass.services.async_call=AsyncMock()
+        async with self.m.moving:
+            with self.assertRaisesRegex(RuntimeError, "pending"):
+                await self.m.move("down",False)
+            await self.m.move("stop",False)
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.hass.services.async_call.await_args.args[2],{"move_mode":"Stop"})
+
+    async def test_unconfirmed_stop_is_reported(self):
+        self.hass.services.async_call=AsyncMock(side_effect=TimeoutError())
+        with self.assertRaisesRegex(RuntimeError, "Stop was not confirmed"):
+            await self.m.move("left",True)
+        self.assertEqual(self.hass.services.async_call.await_count,2)
 
     def test_bad_zone(self):
         with self.assertRaises(ValueError):

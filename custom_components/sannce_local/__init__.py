@@ -3,7 +3,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import logging
-from homeassistant.components.camera import async_get_image
+from homeassistant.components.camera import get_camera_from_entity_id
 from homeassistant.const import Platform, EVENT_CALL_SERVICE
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -46,6 +46,7 @@ class Monitor:
         self.zone = tuple(cfg[k] for k in ("left","top","right","bottom"))
         self.listeners = set()
         self.lock = asyncio.Lock()
+        self.moving = asyncio.Lock()
         self.generation = 0
         self.last_file = None
         self.arm(False)
@@ -64,6 +65,7 @@ class Monitor:
         self.motion = None if enabled else False
         self.until = 0
         self.failed = False
+        self.retry_after = 0
         self.update()
 
     @callback
@@ -86,6 +88,35 @@ class Monitor:
         self.arm(False)
 
     async def move(self, direction, fast):
+        # Never queue movements. A manual stop must always bypass the move lock.
+        if direction == "stop":
+            await self._command(direction, False)
+            return
+        if self.moving.locked():
+            raise HomeAssistantError("A movement is pending. Use Stop or wait.")
+        async with self.moving:
+            try:
+                # The ONVIF integration normally stops after 350 ms. If its
+                # network call stalls, issue a separate stop without replaying motion.
+                async with asyncio.timeout(0.85):
+                    await self._command(direction, fast)
+            except (TimeoutError, HomeAssistantError, asyncio.CancelledError) as err:
+                try:
+                    await self._command("stop", False)
+                except HomeAssistantError:
+                    if isinstance(err, asyncio.CancelledError):
+                        _LOGGER.warning("Unable to confirm Stop on cancellation")
+                        raise err
+                    raise HomeAssistantError(
+                        "Movement failed and Stop was not confirmed. Check the camera now."
+                    ) from None
+                if isinstance(err, asyncio.CancelledError):
+                    raise
+                raise HomeAssistantError(
+                    "Movement was not confirmed. A separate Stop was sent. Check the camera."
+                ) from None
+
+    async def _command(self, direction, fast):
         if direction == "stop":
             data = {"move_mode": "Stop"}
         else:
@@ -94,19 +125,56 @@ class Monitor:
             data = {
                 "move_mode": "ContinuousMove",
                 axis: direction.upper(),
-                "continuous_duration": 1.2 if fast else 0.35,
-                "distance": 1.0 if fast else 0.3,
+                "continuous_duration": 0.35,
+                "distance": 0.65 if fast else 0.3,
             }
-        await self.hass.services.async_call(
-            "onvif", "ptz", data, blocking=True, target={"entity_id": self.camera}
-        )
+        try:
+            if direction == "stop":
+                # Some older cameras ignore Stop without explicit axis flags.
+                # Match HA's timed move stop, using its authenticated ONVIF client.
+                camera = get_camera_from_entity_id(self.hass, self.camera)
+                client = getattr(getattr(camera, "device", None), "device", None)
+                factory = getattr(client, "create_ptz_service", None)
+                token = getattr(getattr(camera, "profile", None), "token", None)
+                if callable(factory) and token:
+                    async with asyncio.timeout(8):
+                        service = await factory()
+                        await service.Stop({
+                            "ProfileToken": token, "PanTilt": True, "Zoom": False,
+                        })
+                    return
+            # Fall back to the public action if the ONVIF client layout changes.
+            await self.hass.services.async_call(
+                "onvif", "ptz", data, blocking=True, target={"entity_id": self.camera}
+            )
+        except TimeoutError:
+            raise HomeAssistantError(
+                f"ONVIF {direction} timed out. Check the camera clock and confirm "
+                "that motion stopped before sending another command."
+            ) from None
+        except HomeAssistantError:
+            raise
+        except Exception as exc:
+            raise HomeAssistantError(
+                f"ONVIF {direction} failed ({type(exc).__name__}). Check the live view."
+            ) from None
 
     async def image(self):
-        result = await async_get_image(self.hass, self.camera, timeout=6)
-        return result.content
+        # Reuse HA's shared decoder. No per-request FFmpeg process or stale still.
+        camera = get_camera_from_entity_id(self.hass, self.camera)
+        async with asyncio.timeout(12):
+            stream = await camera.async_create_stream()
+            if stream is None:
+                raise HomeAssistantError("The camera has no live stream.")
+            jpeg = await stream.async_get_image(wait_for_next_keyframe=True)
+        if not jpeg:
+            raise HomeAssistantError("The stream returned an empty frame.")
+        return jpeg
 
     async def poll(self, now):
         if not self.armed or self.lock.locked():
+            return
+        if asyncio.get_running_loop().time() < self.retry_after:
             return
         generation = self.generation
         async with self.lock:
@@ -118,8 +186,9 @@ class Monitor:
                 if generation != self.generation:
                     return
                 if not self.failed:
-                    _LOGGER.warning("Snapshot unavailable for %s (%s)", self.camera, type(exc).__name__)
+                    _LOGGER.warning("Live frame unavailable for %s (%s), retrying in 30 seconds", self.camera, type(exc).__name__)
                 self.failed = True
+                self.retry_after = asyncio.get_running_loop().time() + 30
                 self.previous = self.changed = self.motion = None
                 self.until = 0
                 self.update()
@@ -144,12 +213,23 @@ class Monitor:
             raise HomeAssistantError("Configure a writable local media folder first.")
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
         path = Path(root) / ("sannce_" + ("zone_" if preview else "") + stamp + ".jpg")
-        try:
-            async with self.lock:
+        async with self.lock:
+            try:
                 raw = await self.image()
-                await self.hass.async_add_executor_job(write_file, path, raw, self.zone if preview else None)
-        except Exception as exc:
-            raise HomeAssistantError("Could not save photo. Check the ONVIF still image and local media mount. " + type(exc).__name__) from exc
+            except Exception as exc:
+                raise HomeAssistantError(
+                    f"No fresh video frame from {self.camera} ({type(exc).__name__}). "
+                    "Check ONVIF live video and RTSP transport. No file was written."
+                ) from None
+            try:
+                await self.hass.async_add_executor_job(
+                    write_file, path, raw, self.zone if preview else None
+                )
+            except Exception as exc:
+                raise HomeAssistantError(
+                    f"Frame received but JPEG save failed ({type(exc).__name__}). "
+                    "Check the local media directory and its write permissions."
+                ) from None
         self.last_file = path.name
         self.update()
 
